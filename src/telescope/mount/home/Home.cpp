@@ -12,7 +12,9 @@
 #include "../Mount.h"
 #include "../goto/Goto.h"
 #include "../guide/Guide.h"
+#include "../park/Park.h"
 #include "../limits/Limits.h"
+#include "../pec/Pec.h"
 #include "../startupAuthority/StartupAuthority.h"
 
 // init the home position (according to settings and mount type)
@@ -53,18 +55,19 @@ CommandError Home::request() {
       return CE_SLEW_ERR_UNSPECIFIED;
     #endif
 
-    failed = false;
+    if (park.state == PS_PARKED || park.state == PS_PARKING) return CE_SLEW_ERR_IN_PARK;
+    if (state == HS_HOMING) return CE_SLEW_IN_MOTION;
     if (!startupAuthority.trusted() && !hasSense) {
       DLF("WRN: Mount, home rejected because startup authority is not trusted and no home switches are present");
+      startupAuthority.logStatus();
       return CE_SLEW_ERR_UNSPECIFIED;
     }
     if (!site.dateIsReady || !site.timeIsReady) return CE_SLEW_ERR_IN_STANDBY;
     if (goTo.state != GS_NONE) return CE_SLEW_IN_MOTION;
-    if (guide.state != GU_NONE) {
-      if (guide.state == GU_HOME_GUIDE) guide.stop();
-      return CE_SLEW_IN_MOTION;
-    }
+    guide.stopPulseGuides();
+    if (guide.state != GU_NONE) return CE_SLEW_IN_MOTION;
 
+    failed = false;
     wasTracking = mount.isTracking();
     #if AXIS1_SECTOR_GEAR == ON || AXIS2_TANGENT_ARM == OFF
       mount.tracking(false);
@@ -141,13 +144,16 @@ CommandError Home::requestWithReset() {
     return CE_SLEW_ERR_UNSPECIFIED;
   #endif
 
+  if (park.state == PS_PARKED || park.state == PS_PARKING) return CE_SLEW_ERR_IN_PARK;
+  if (state == HS_HOMING) return CE_SLEW_IN_MOTION;
   if (!startupAuthority.trusted() && !hasSense) {
     DLF("WRN: Mount, reset/home rejected because startup authority is not trusted and no home switches are present");
+    startupAuthority.logStatus();
     return CE_SLEW_ERR_UNSPECIFIED;
   }
   if (hasSense) {
     CommandError result = request();
-    isRequestWithReset = true;
+    if (result == CE_NONE) isRequestWithReset = true;
     return result;
   } else return reset();
 }
@@ -156,7 +162,6 @@ CommandError Home::requestWithReset() {
 void Home::requestAborted() {
   state = HS_NONE;
   failed = true;
-  mount.tracking(wasTracking);
 }
 
 // after finding home switches displace the mount axes as specified
@@ -215,7 +220,14 @@ void Home::guideDone(bool success) {
     #if AXIS1_SECTOR_GEAR == ON 
       VLF("MSG: Mount, sector gear set origin");
       double h = axis1.getInstrumentCoordinate();
+      #if AXIS1_PEC == ON
+        long wormPosition = pec.getWormPosition();
+      #endif
       if (axis1.resetPosition(0.0L) != 0) { DLF("WRN: Home::guideDone(), failed to resetPosition Axis1"); exit; }
+      // the motor hasn't moved, so keep the PEC index where it was on the worm
+      #if AXIS1_PEC == ON
+        pec.setWormPosition(wormPosition);
+      #endif
       if (limits.setInstrumentCoordinate(1, h, true) != CE_NONE) { DLF("WRN: Home::guideDone(), failed to setInstrumentCoordinate Axis1"); exit; }
       mount.tracking(wasTracking);
     #endif
@@ -239,7 +251,7 @@ void Home::requestDone() {
 }
 
 // reset mount at home
-CommandError Home::reset(bool fullReset, bool authoritative) {
+CommandError Home::reset(bool fullReset, bool authoritative, bool initializeCoordinates) {
   #if GOTO_FEATURE == ON
     if (goTo.state != GS_NONE) {
       axis1.autoSlewAbort();
@@ -247,6 +259,7 @@ CommandError Home::reset(bool fullReset, bool authoritative) {
       return CE_SLEW_IN_MOTION;
     }
   #endif
+  guide.stopPulseGuides();
   if (guide.state != GU_NONE) {
     if (guide.state == GU_HOME_GUIDE) guide.stop();
     return CE_SLEW_IN_MOTION;
@@ -265,8 +278,15 @@ CommandError Home::reset(bool fullReset, bool authoritative) {
   tasks.yieldMicros(10000);
 
   Coordinate homePosition = getPosition(CR_MOUNT);
+  bool syncCoordinates = false;
+  #if AXIS1_WRAP == OFF && AXIS1_SECTOR_GEAR == OFF && AXIS2_TANGENT_ARM == OFF
+    syncCoordinates = !mount.hasAbsoluteEncoders() && !authoritative && limits.isEnabled() && limits.hasSoftwareLimits() &&
+                      limits.hasSyncAxisLimits();
+  #endif
+  // Absolute servos still need the initial home mapping to initialize from their encoders.
+  const bool resetCoordinates = (!mount.hasAbsoluteEncoders() || initializeCoordinates) && !syncCoordinates;
 
-  if (!goTo.absoluteEncodersPresent) {
+  if (resetCoordinates || syncCoordinates) {
     #if MOUNT_HOME_AT_OFFSETS == OFF
       if (useOffset() && state == HS_HOMING && !fullReset) {
         homePosition.a1 += arcsecToRad(site.locationEx.latitude.sign*settings.axis1.senseOffset);
@@ -274,30 +294,36 @@ CommandError Home::reset(bool fullReset, bool authoritative) {
       }
     #endif
 
-    bool bypassCoordinateLimit = authoritative;
-    #if MOUNT_STARTUP_MODE == SA_AUTO && MOUNT_COORDS_MEMORY == OFF
-      if (!bypassCoordinateLimit && !axis1.motor->hasAbsoluteEncoder() && !axis2.motor->hasAbsoluteEncoder()) {
-        bypassCoordinateLimit = true;
+    CommandError e = CE_NONE;
+    if (syncCoordinates) {
+      // Adjust the home mapping like Sync, retaining counters and nominal indexes.
+      e = limits.validateInstrumentCoordinate(1, homePosition.a1);
+      if (e == CE_NONE) e = limits.validateInstrumentCoordinate(2, homePosition.a2);
+      if (e != CE_NONE) {
+        DLF("WRN: Home::reset(), coordinate adjustment rejected by sync threshold");
+        if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
+        return e;
       }
-    #endif
-
-    CommandError e = limits.validateInstrumentCoordinate(1, homePosition.a1, bypassCoordinateLimit);
-    if (e == CE_NONE) e = limits.validateInstrumentCoordinate(2, homePosition.a2, bypassCoordinateLimit);
-    if (e != CE_NONE) {
-      DLF("WRN: Home::reset(), coordinate reset rejected by sync threshold");
-      if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
-      return CE_SLEW_ERR_OUTSIDE_LIMITS;
     }
 
-    if (axis1.resetPosition(0.0L) != 0) {
-      DLF("WRN: Home::reset(), failed to resetPosition Axis1");
-      if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
-      return CE_SLEW_IN_MOTION;
-    }
-    if (axis2.resetPosition(0.0L) != 0) {
-      DLF("WRN: Home::reset(), failed to resetPosition Axis2");
-      if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
-      return CE_SLEW_IN_MOTION;
+    if (resetCoordinates) {
+      #if AXIS1_PEC == ON
+        long wormPosition = pec.getWormPosition();
+      #endif
+      if (axis1.resetPosition(0.0L) != 0) {
+        DLF("WRN: Home::reset(), failed to resetPosition Axis1");
+        if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
+        return CE_SLEW_IN_MOTION;
+      }
+      // the motor hasn't moved, so keep the PEC index where it was on the worm
+      #if AXIS1_PEC == ON
+        pec.setWormPosition(wormPosition);
+      #endif
+      if (axis2.resetPosition(0.0L) != 0) {
+        DLF("WRN: Home::reset(), failed to resetPosition Axis2");
+        if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
+        return CE_SLEW_IN_MOTION;
+      }
     }
 
     e = limits.setInstrumentCoordinate(1, homePosition.a1, true);
@@ -306,9 +332,10 @@ CommandError Home::reset(bool fullReset, bool authoritative) {
       if (fullReset) mount.enable(MOUNT_ENABLE_IN_STANDBY == ON);
       return e;
     }
+    if (syncCoordinates) mount.syncFromOnStepToEncoders = true;
   }
 
-  mount.captureNominalIndexPositions();
+  if (resetCoordinates || authoritative) mount.captureNominalIndexPositions();
 
   axis1.setBacklash(mount.settings.backlash.axis1);
   axis2.setBacklash(mount.settings.backlash.axis2);

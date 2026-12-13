@@ -17,6 +17,8 @@
 #include "../limits/Limits.h"
 #include "../startupAuthority/StartupAuthority.h"
 #include "../status/Status.h"
+#include "GotoPlanner.h"
+#include "GotoSynchronous.h"
 
 #if GOTO_FEATURE == ON
 inline void gotoWrapper() { goTo.poll(); }
@@ -62,11 +64,14 @@ void Goto::init() {
   axis1.setFrequencyMax(((1000000.0F/usPerStepBase)/axis1.getStepsPerMeasure())*2.0F);
   axis2.setFrequencyMax(((1000000.0F/usPerStepBase)/axis2.getStepsPerMeasure())*2.0F);
 
-  absoluteEncodersPresent = axis1.motor->hasAbsoluteEncoder() || axis2.motor->hasAbsoluteEncoder();
   if (AXIS1_HOME_TOLERANCE != 0.0F || AXIS2_HOME_TOLERANCE != 0.0F ||
-      AXIS1_TARGET_TOLERANCE != 0.0F || AXIS2_TARGET_TOLERANCE != 0.0F || absoluteEncodersPresent) encodersPresent = true;
+      AXIS1_TARGET_TOLERANCE != 0.0F || AXIS2_TARGET_TOLERANCE != 0.0F || mount.hasAbsoluteEncoders()) encodersPresent = true;
 
   updateAccelerationRates();
+
+  #if GOTO_FEATURE == ON && GOTO_PLANNER == ON
+    gotoPlanner.init();
+  #endif
 }
 
 // goto to equatorial target position (Native coordinate system) using the defaut preferredPierSide
@@ -80,6 +85,7 @@ CommandError Goto::request() {
 CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, bool native) {
   if (!startupAuthority.trusted()) {
     DLF("WRN: Mount, goto rejected because startup authority is not trusted");
+    startupAuthority.logStatus();
     return CE_SLEW_ERR_UNSPECIFIED;
   }
 
@@ -91,6 +97,10 @@ CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, boo
   CommandError e = setTarget(&coords, pierSideSelect);
   if (e == CE_SLEW_IN_SLEW) { abort(); return e; }
   if (e != CE_NONE) return e;
+
+  #if GOTO_PLANNER == ON
+    routeRefused = false;
+  #endif
 
   lastAlignTarget = target;
 
@@ -120,7 +130,7 @@ CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, boo
     mount.tracking(true);
     firstGoto = false;
   }
-  guide.backlashEnableControl(true);
+  if (park.state != PS_PARKING) guide.backlashEnableControl(true);
 
   // allow slewing near target for Eq modes but disable for alt/az, parking, homing if encoders are not present
   nearDestinationRefineStages = 0;
@@ -142,11 +152,21 @@ CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, boo
   start = current;
   destination = target;
 
+  #if GOTO_PLANNER == ON
+    e = checkApproach();
+    if (e != CE_NONE) { stage = GG_NONE; state = GS_NONE; return e; }
+  #endif
+
   // add waypoint if needed
   if (transform.isEquatorial() && settings.meridianFlipHomeMode != MFHM_OFF && start.pierSide != destination.pierSide) {
     VLF("MSG: Mount, goto changes pier side, setting waypoint at home");
     waypoint(&current);
   }
+
+  #if GOTO_PLANNER == ON
+    e = planSegment();
+    if (e != CE_NONE) { stage = GG_NONE; state = GS_NONE; return e; }
+  #endif
 
   // allow goto and enable tracking after any of the limits below are exceeded
   // typically these are triggered by tracking into the relevant limit and
@@ -175,6 +195,13 @@ CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, boo
     e = startAutoSlew();
     if (e != CE_NONE) {
       VF("MSG: Mount, goto failed with error "); VL(e);
+      // undo the goto: stop an axis that did start and remove the monitor, so no goto is left running
+      axis1.autoSlewAbort();
+      axis2.autoSlewAbort();
+      tasks.remove(taskHandle);
+      taskHandle = 0;
+      stage = GG_NONE;
+      state = GS_NONE;
       return e;
     }
 
@@ -183,7 +210,12 @@ CommandError Goto::request(Coordinate coords, PierSideSelect pierSideSelect, boo
 
     mountStatus.soundAlert();
 
-  } else { DLF("WRN: Mount, start goto monitor task... FAILED!"); }
+  } else {
+    DLF("WRN: Mount, start goto monitor task... FAILED!");
+    stage = GG_NONE;
+    state = GS_NONE;
+    return CE_SLEW_ERR_UNSPECIFIED;
+  }
 
   return CE_NONE;
 }
@@ -206,15 +238,19 @@ CommandError Goto::requestSync() {
 CommandError Goto::requestSync(Coordinate coords, PierSideSelect pierSideSelect, bool native) {
   if (!startupAuthority.trusted()) {
     DLF("WRN: Mount, sync rejected because startup authority is not trusted");
+    startupAuthority.logStatus();
     return CE_SLEW_ERR_UNSPECIFIED;
   }
   
+  CommandError e = limits.validateSyncPole(coords.d);
+  if (e != CE_NONE) return e;
+
   if (native) {
     coords.pierSide = PIER_SIDE_NONE;
     transform.nativeToMount(&coords);
   }
 
-  CommandError e = setTarget(&coords, pierSideSelect, false);
+  e = setTarget(&coords, pierSideSelect, false);
   if (e != CE_NONE) return e;
   
   if (mount.isHome()) mount.tracking(true);
@@ -380,12 +416,20 @@ void Goto::abort() {
   if (state == GS_GOTO && stage > GG_READY_ABORT) stage = GG_READY_ABORT;
 }
 
+void Goto::rebaseSiderealTime(double radians) {
+  if (state == GS_GOTO) target.r += radians;
+}
+
 // general status checks ahead of sync or goto
 CommandError Goto::validate() {
   if (!axis1.isEnabled())      return CE_SLEW_ERR_IN_STANDBY;
   if (!axis2.isEnabled())      return CE_SLEW_ERR_IN_STANDBY;
-  if (park.state == PS_PARKED) return CE_SLEW_ERR_IN_PARK;
+  // Parking starts its own goto with PS_PARKING set and no active goto yet.
+  if (park.state == PS_PARKED || (park.state == PS_PARKING && state != GS_NONE)) return CE_SLEW_ERR_IN_PARK;
+  // Homing also starts its own goto; competing requests must not abort it.
+  if (home.state == HS_HOMING && state != GS_NONE) return CE_SLEW_IN_MOTION;
   if (state != GS_NONE)        return CE_SLEW_IN_SLEW;
+  guide.stopPulseGuides();
   if (guide.state != GU_NONE)  return CE_SLEW_IN_MOTION;
   if (mount.isSlewing())       return CE_SLEW_IN_MOTION;
   if (limits.isGotoError())    return CE_SLEW_ERR_OUTSIDE_LIMITS;
@@ -397,7 +441,8 @@ CommandError Goto::validate() {
 CommandError Goto::alignAddStar(bool sync) {
   if (alignState.currentStar > alignState.lastStar) return CE_PARAM_RANGE;
 
-  CommandError e = CE_NONE;
+  CommandError e = limits.validateSyncPole(alignState.currentStar == 1 || sync ? gotoTarget.d : lastAlignTarget.d);
+  if (e != CE_NONE) return e;
 
   // first star, get ready for a new pointing model, init/sync then call gta.addStar 
   if (alignState.currentStar == 1) {
@@ -477,9 +522,18 @@ void Goto::waypoint(Coordinate *current) {
 
 // monitor goto
 void Goto::poll() {
+  // start a delayed axis, a goto with an axis that failed to start is aborted
+  bool startFailed = false;
+  #if GOTO_SYNCHRONOUS == ON
+    if (stage != GG_ABORT) {
+      CommandError e = gotoSynchronous.poll();
+      if (e != CE_NONE) { VF("MSG: Mount, goto delayed axis start failed with error "); VL(e); startFailed = true; }
+    }
+  #endif
+
   // abort if either axis encounters a limit
   if (stage != GG_ABORT &&
-      (stage == GG_READY_ABORT || axis1.motionError(DIR_BOTH) || axis2.motionError(DIR_BOTH))) {
+      (stage == GG_READY_ABORT || startFailed || axis1.motionError(DIR_BOTH) || axis2.motionError(DIR_BOTH))) {
     VLF("MSG: Mount, goto abort requested");
     stage = GG_ABORT;
     meridianFlipHome.paused = false;
@@ -487,6 +541,10 @@ void Goto::poll() {
     axis1.autoSlewAbort();
     axis2.autoSlewAbort();
   }
+
+  #if GOTO_SYNCHRONOUS == ON
+    if (stage == GG_ABORT) gotoSynchronous.cancel();
+  #endif
 
   const unsigned long now = millis();
 
@@ -507,10 +565,21 @@ void Goto::poll() {
   }
 
   if (!mount.isSlewing()) {
+    #if GOTO_PLANNER == ON
+      if (stage == GG_WAYPOINT_ROUTE) {
+        VLF("MSG: Mount, goto route waypoint reached");
+        if (!gotoPlanner.nextWaypoint(&destination)) { stage = routeStage; destination = routeDestination; }
+        startAutoSlew();
+      } else
+    #endif
+
     if (stage == GG_WAYPOINT_AVOID) {
       VLF("MSG: Mount, goto waypoint reached");
       stage = GG_WAYPOINT_HOME;
       destination = home.getPosition(CR_MOUNT);
+      #if GOTO_PLANNER == ON
+        if (planSegment() != CE_NONE) { routeRefused = true; stage = GG_ABORT; goto skip; }
+      #endif
       startAutoSlew();
     } else
 
@@ -522,6 +591,9 @@ void Goto::poll() {
       VLF("MSG: Mount, goto home reached");
       stage = GG_NEAR_DESTINATION_START;
       destination = target;
+      #if GOTO_PLANNER == ON
+        if (planSegment() != CE_NONE) { routeRefused = true; stage = GG_ABORT; goto skip; }
+      #endif
       startAutoSlew();
     } else
 
@@ -566,6 +638,9 @@ void Goto::poll() {
       // back to normal motor frequencies
       axis1.setFrequencyScale(1.0F);
       axis2.setFrequencyScale(1.0F);
+      #if GOTO_SYNCHRONOUS == ON
+        updateAccelerationRates();
+      #endif
 
       // kill this monitor
       tasks.setDurationComplete(taskHandle);
@@ -592,7 +667,7 @@ void Goto::poll() {
   }
 
   // adjust rates near the horizon to help avoid exceeding the minimum altitude limit
-  if (transform.isEquatorial() && MOUNT_HORIZON_AVOIDANCE == ON) {
+  if (limits.hasSoftwareLimits() && transform.isEquatorial() && MOUNT_HORIZON_AVOIDANCE == ON) {
     if (site.locationEx.latitude.absval > degToRad(10.0)) {
       static float last_a2 = 0;
       Coordinate coords = mount.getMountPosition(CR_MOUNT_ALT);
@@ -611,7 +686,12 @@ void Goto::poll() {
       float slowdownFactor2 = 1.0F;
       static float slowdownFactor1a = 1.0F;
       static float slowdownFactor2a = 1.0F;
-      if (a2 < last_a2) slowdownFactor2 = slowdownFactor; else slowdownFactor1 = slowdownFactor;
+      #if GOTO_SYNCHRONOUS == ON
+        slowdownFactor1 = slowdownFactor;
+        slowdownFactor2 = slowdownFactor;
+      #else
+        if (a2 < last_a2) slowdownFactor2 = slowdownFactor; else slowdownFactor1 = slowdownFactor;
+      #endif
 
       if (slowdownFactor1a < slowdownFactor1) { slowdownFactor1a += sfr; }
       if (slowdownFactor1a > slowdownFactor1) { slowdownFactor1a -= sfr; }
@@ -669,7 +749,12 @@ CommandError Goto::startAutoSlew() {
   nearTargetTimeoutAxis1 = now;
   nearTargetTimeoutAxis2 = now;
 
-  if (stage == GG_NEAR_DESTINATION || stage == GG_DESTINATION) {
+  bool offset = stage == GG_NEAR_DESTINATION || stage == GG_DESTINATION;
+  #if GOTO_SYNCHRONOUS == ON
+    // while tracking poll() aims this leg at the offset point, so the axes are scaled for that point
+    if (stage == GG_NEAR_DESTINATION_START && mount.isTracking()) offset = true;
+  #endif
+  if (offset) {
     destination.h -= slewDestinationDistHA;
     destination.d -= slewDestinationDistDec;
   }
@@ -689,13 +774,63 @@ CommandError Goto::startAutoSlew() {
 
   mountStatus.wake();
 
-  e = axis1.autoGoto(radsPerSecondCurrent);
-  if (e == CE_NONE) e = axis2.autoGoto(radsPerSecondCurrent*((float)(AXIS2_SLEW_RATE_PERCENT)/100.0F));
+  #if GOTO_SYNCHRONOUS == ON
+    e = gotoSynchronous.start(radsPerSecondCurrent, radsPerSecondCurrent*((float)(AXIS2_SLEW_RATE_PERCENT)/100.0F));
+  #else
+    e = axis1.autoGoto(radsPerSecondCurrent);
+    if (e == CE_NONE) e = axis2.autoGoto(radsPerSecondCurrent*((float)(AXIS2_SLEW_RATE_PERCENT)/100.0F));
+  #endif
 
   nearTargetTimeout = millis();
 
   return e;
 }
+
+#if GOTO_PLANNER == ON
+// ask the planning engine for a route to the destination, the first waypoint becomes the destination
+CommandError Goto::planSegment() {
+  Coordinate current = transform.instrumentToMount(axis1.getInstrumentCoordinate(), axis2.getInstrumentCoordinate());
+  Coordinate aim = aimPoint(destination, stage);
+  CommandError e = gotoPlanner.plan(&current, &aim, stage);
+  if (e != CE_NONE) { VF("MSG: Mount, goto route refused with error "); VL(e); return e; }
+
+  Coordinate waypoint;
+  if (gotoPlanner.nextWaypoint(&waypoint)) {
+    VLF("MSG: Mount, goto route planned");
+    routeStage = stage;
+    routeDestination = destination;
+    stage = GG_WAYPOINT_ROUTE;
+    destination = waypoint;
+  }
+  return CE_NONE;
+}
+
+Coordinate Goto::aimPoint(Coordinate destination, GotoStage stage) {
+  bool offset = stage == GG_NEAR_DESTINATION || stage == GG_DESTINATION;
+  // while tracking the first leg to the target ends at the approach point, aimed there by startAutoSlew() or poll()
+  if (stage == GG_NEAR_DESTINATION_START && mount.isTracking()) offset = true;
+  // past the pole the offset point isn't a position the planning engine can convert, plan to the destination itself
+  if (offset && fabs(destination.d - slewDestinationDistDec) <= Deg90) {
+    destination.h -= slewDestinationDistHA;
+    destination.d -= slewDestinationDistDec;
+  }
+  return destination;
+}
+
+CommandError Goto::checkApproach() {
+  CommandError e = gotoPlanner.checkTarget(&target);
+  if (e != CE_NONE) return e;
+  if (slewDestinationDistHA == 0.0 && slewDestinationDistDec == 0.0) return CE_NONE;
+
+  Coordinate approach = target;
+  approach.h -= slewDestinationDistHA;
+  approach.d -= slewDestinationDistDec;
+  if (fabs(approach.d) > Deg90) return CE_NONE;
+  e = gotoPlanner.checkTarget(&approach);
+  if (e == CE_NONE) e = gotoPlanner.checkLeg(&approach, &target);
+  return e;
+}
+#endif
 #endif
 
 // update acceleration rates for goto and guiding
@@ -713,6 +848,9 @@ void Goto::updateAccelerationRates() {
   axis1.setSlewAccelerationRateAbort(radsPerSecondCurrent/secondsToAccelerateAbort);
   axis2.setSlewAccelerationRate(radsPerSecondCurrent/secondsToAccelerate);
   axis2.setSlewAccelerationRateAbort(radsPerSecondCurrent/secondsToAccelerateAbort);
+  #if GOTO_SYNCHRONOUS == ON
+    gotoSynchronous.setAccelerationRates(radsPerSecondCurrent/secondsToAccelerate, radsPerSecondCurrent/secondsToAccelerateAbort);
+  #endif
 }
 
 // estimate average microseconds per step lower limit
@@ -728,6 +866,19 @@ float Goto::usPerStepLowerLimit() {
   // average required goto us rates for each axis with any micro-step mode switching applied
   float r_us_axis1 = r_us/axis1.getStepsPerStepSlewing();
   float r_us_axis2 = r_us/axis2.getStepsPerStepSlewing();
+
+  #if STEP_DIR_PIO == ON
+    const float maxSteps1 = axis1.motor->getFrequencyStepsMax();
+    const float maxSteps2 = axis2.motor->getFrequencyStepsMax();
+    if (maxSteps1 > 0) r_us_axis1 = 1000000.0F/maxSteps1;
+    if (maxSteps2 > 0) r_us_axis2 = 1000000.0F/maxSteps2;
+    if (maxSteps1 > 0 || maxSteps2 > 0) {
+      // The axes have independent generators. Constrain the common angular slew
+      // rate to the slower axis, including gearing and the axis2 rate multiplier.
+      const float axis2Scale = (axis2.getStepsPerMeasure()/axis1.getStepsPerMeasure())*((float)AXIS2_SLEW_RATE_PERCENT/100.0F);
+      return fmax(r_us_axis1, r_us_axis2*axis2Scale);
+    }
+  #endif
 
   // average in axis2 step rate scaling for drives where the reduction ratio isn't equal
   r_us = (1.0F/(1.0F/r_us_axis1 + 1.0F/r_us_axis2))*2.0F;

@@ -8,6 +8,31 @@
 #endif
 
 // BACKWARDS COMPATABILITY ------------------------
+#if STEP_DIR_PIO != OFF && STEP_DIR_PIO != ON
+  #error "Configuration (Config.h): STEP_DIR_PIO must be OFF or ON."
+#endif
+#if STEP_DIR_PIO == ON
+  #if STEP_WAVE_FORM != PULSE && STEP_WAVE_FORM != SQUARE
+    #error "Configuration (Config.h): STEP_DIR_PIO requires STEP_WAVE_FORM SQUARE or PULSE."
+  #endif
+  #if defined(__MBED__) || !(defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350) || defined(PICO_RP2350))
+    #error "Configuration (Config.h): STEP_DIR_PIO requires the Arduino-Pico RP2040/RP2350 core."
+  #endif
+  #if !defined(STEP_DIR_MOTOR_PRESENT)
+    #error "Configuration (Config.h): STEP_DIR_PIO requires a local step/dir axis."
+  #endif
+  #if !defined(__MBED__) && (defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350))
+    #include <hardware/pio.h>
+    #if (defined(AXIS1_STEP_DIR_PRESENT) + defined(AXIS2_STEP_DIR_PRESENT) + \
+         defined(AXIS3_STEP_DIR_PRESENT) + defined(AXIS4_STEP_DIR_PRESENT) + \
+         defined(AXIS5_STEP_DIR_PRESENT) + defined(AXIS6_STEP_DIR_PRESENT) + \
+         defined(AXIS7_STEP_DIR_PRESENT) + defined(AXIS8_STEP_DIR_PRESENT) + \
+         defined(AXIS9_STEP_DIR_PRESENT)) > NUM_PIOS*2
+      #error "Configuration (Config.h): STEP_DIR_PIO supports at most four step/dir axes on RP2040 or six on RP2350."
+    #endif
+  #endif
+#endif
+
 #ifdef AXIS3_SLEW_RATE_DESIRED
   #warning "Configuration (Config.h): AXIS3_SLEW_RATE_DESIRED has been replaced with AXIS3_SLEW_RATE_BASE_DESIRED please update"
   #define AXIS3_SLEW_RATE_BASE_DESIRED AXIS3_SLEW_RATE_DESIRED
@@ -21,12 +46,120 @@
   #define AXIS5_SLEW_RATE_BASE_DESIRED AXIS5_SLEW_RATE_DESIRED
 #endif
 
+
+#ifdef SERVO_TMC_PIO_PRESENT
+  #if defined(__MBED__) || !(defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350))
+    #error "SERVO_TMC2240_PIO/SERVO_TMC5160_PIO require the Arduino-Pico RP2040/RP2350 core."
+  #endif
+#endif
+
 // GENERAL ---------------------------------------
 #if defined(STEP_DIR_TMC_UART_PRESENT) && (!defined(SERIAL_TMC) || !defined(SERIAL_TMC_BAUD))
   #error "Configuration (Config.h): This PINMAP doesn't support TMC UART mode drivers"
 #endif
 
+#if AXIS1_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS1_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS1_SERVO_PH1_PIN < 0 || AXIS1_SERVO_PH2_PIN < 0 || AXIS1_SERVO_PH1_PIN == AXIS1_SERVO_PH2_PIN || AXIS1_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 1 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS1_DRIVER_STATUS == ON && (AXIS1_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 1 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS2_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS2_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS2_SERVO_PH1_PIN < 0 || AXIS2_SERVO_PH2_PIN < 0 || AXIS2_SERVO_PH1_PIN == AXIS2_SERVO_PH2_PIN || AXIS2_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 2 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS2_DRIVER_STATUS == ON && (AXIS2_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 2 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS3_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS3_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS3_SERVO_PH1_PIN < 0 || AXIS3_SERVO_PH2_PIN < 0 || AXIS3_SERVO_PH1_PIN == AXIS3_SERVO_PH2_PIN || AXIS3_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 3 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS3_DRIVER_STATUS == ON && (AXIS3_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 3 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS4_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS4_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS4_SERVO_PH1_PIN < 0 || AXIS4_SERVO_PH2_PIN < 0 || AXIS4_SERVO_PH1_PIN == AXIS4_SERVO_PH2_PIN || AXIS4_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 4 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS4_DRIVER_STATUS == ON && (AXIS4_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 4 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS5_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS5_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS5_SERVO_PH1_PIN < 0 || AXIS5_SERVO_PH2_PIN < 0 || AXIS5_SERVO_PH1_PIN == AXIS5_SERVO_PH2_PIN || AXIS5_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 5 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS5_DRIVER_STATUS == ON && (AXIS5_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 5 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS6_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS6_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS6_SERVO_PH1_PIN < 0 || AXIS6_SERVO_PH2_PIN < 0 || AXIS6_SERVO_PH1_PIN == AXIS6_SERVO_PH2_PIN || AXIS6_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 6 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS6_DRIVER_STATUS == ON && (AXIS6_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 6 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS7_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS7_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS7_SERVO_PH1_PIN < 0 || AXIS7_SERVO_PH2_PIN < 0 || AXIS7_SERVO_PH1_PIN == AXIS7_SERVO_PH2_PIN || AXIS7_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 7 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS7_DRIVER_STATUS == ON && (AXIS7_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 7 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS8_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS8_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS8_SERVO_PH1_PIN < 0 || AXIS8_SERVO_PH2_PIN < 0 || AXIS8_SERVO_PH1_PIN == AXIS8_SERVO_PH2_PIN || AXIS8_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 8 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS8_DRIVER_STATUS == ON && (AXIS8_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 8 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+#if AXIS9_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS9_DRIVER_MODEL == SERVO_TMC5160_PIO
+  #if AXIS9_SERVO_PH1_PIN < 0 || AXIS9_SERVO_PH2_PIN < 0 || AXIS9_SERVO_PH1_PIN == AXIS9_SERVO_PH2_PIN || AXIS9_SERVO_PH1_STATE != LOW
+    #error "PIO servo axis 9 requires distinct STEP (PH1, inactive LOW) and DIR (PH2) pins."
+  #endif
+  #if AXIS9_DRIVER_STATUS == ON && (AXIS9_M3_PIN == OFF || DRIVER_TMC_SPI_WRITE_ONLY == ON)
+    #error "PIO servo axis 9 register status requires MISO and bidirectional SPI."
+  #endif
+#endif
+
 // TELESCOPE -------------------------------------
+#if (AXIS1_DRIVER_MODEL == TMC2240 || AXIS1_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS1_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS1_M0_PIN == OFF || AXIS1_M1_PIN == OFF || AXIS1_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 1 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS2_DRIVER_MODEL == TMC2240 || AXIS2_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS2_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS2_M0_PIN == OFF || AXIS2_M1_PIN == OFF || AXIS2_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 2 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS3_DRIVER_MODEL == TMC2240 || AXIS3_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS3_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS3_M0_PIN == OFF || AXIS3_M1_PIN == OFF || AXIS3_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 3 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS4_DRIVER_MODEL == TMC2240 || AXIS4_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS4_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS4_M0_PIN == OFF || AXIS4_M1_PIN == OFF || AXIS4_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 4 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS5_DRIVER_MODEL == TMC2240 || AXIS5_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS5_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS5_M0_PIN == OFF || AXIS5_M1_PIN == OFF || AXIS5_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 5 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS6_DRIVER_MODEL == TMC2240 || AXIS6_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS6_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS6_M0_PIN == OFF || AXIS6_M1_PIN == OFF || AXIS6_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 6 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS7_DRIVER_MODEL == TMC2240 || AXIS7_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS7_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS7_M0_PIN == OFF || AXIS7_M1_PIN == OFF || AXIS7_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 7 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS8_DRIVER_MODEL == TMC2240 || AXIS8_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS8_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS8_M0_PIN == OFF || AXIS8_M1_PIN == OFF || AXIS8_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 8 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+#if (AXIS9_DRIVER_MODEL == TMC2240 || AXIS9_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS9_DRIVER_MODEL == SERVO_TMC5160_PIO) && (AXIS9_M0_PIN == OFF || AXIS9_M1_PIN == OFF || AXIS9_M2_PIN == OFF)
+  #error "Configuration (Config.h): SPI TMC driver on axis 9 requires M0 (MOSI), M1 (SCK), and M2 (CS) pins; M3 (MISO) is optional."
+#endif
+
 #if PINMAP != OFF && (PINMAP < PINMAP_FIRST || PINMAP > PINMAP_LAST)
   #error "Configuration (Config.h): PINMAP must be set to a valid board (from Constants.h) or OFF (for user pin defs in Config.h)"
 #endif
@@ -164,9 +297,9 @@
   #if AXIS1_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS1_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS1_DRIVER_MODEL == SERVO_TMC2209 || AXIS1_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS1_DRIVER_MODEL == SERVO_TMC2209 || AXIS1_DRIVER_MODEL == SERVO_TMC5160 || AXIS1_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS1_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS1_DRIVER_MICROSTEPS != 256 || AXIS1_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS1_DRIVER_MICROSTEPS must be 256 and AXIS1_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS1_DRIVER_MICROSTEPS must be 256 and AXIS1_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -272,9 +405,9 @@
   #if AXIS2_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS2_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS2_DRIVER_MODEL == SERVO_TMC2209 || AXIS2_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS2_DRIVER_MODEL == SERVO_TMC2209 || AXIS2_DRIVER_MODEL == SERVO_TMC5160 || AXIS2_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS2_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS2_DRIVER_MICROSTEPS != 256 || AXIS2_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS2_DRIVER_MICROSTEPS must be 256 and AXIS2_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS2_DRIVER_MICROSTEPS must be 256 and AXIS2_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -367,6 +500,30 @@
   #error "Configuration (Config.h): Setting MOUNT_COORDS_MEMORY unknown, use ON or OFF"
 #endif
 
+#if MOUNT_TRACKER != ON && MOUNT_TRACKER != OFF
+  #error "Configuration (Config.h): Setting MOUNT_TRACKER unknown, use ON or OFF."
+#endif
+#if MOUNT_TRACKER == ON
+  #if !defined(MOUNT_PRESENT) || !defined(AXIS2_STEP_DIR_PRESENT)
+    #error "Configuration (Config.h): MOUNT_TRACKER requires both mount axes and step/dir Dec."
+  #endif
+  #if MOUNT_TYPE == ALTALT || AXIS1_WRAP == ON || AXIS1_SECTOR_GEAR == ON || AXIS2_TANGENT_ARM == ON || MOUNT_ALTERNATE_ORIENTATION == ON
+    #error "Configuration (Config.h): MOUNT_TRACKER requires normal equatorial mechanics (no ALTALT, azimuth wrap, sector gear, tangent arm, or alternate orientation)."
+  #endif
+  #if AXIS2_ENABLE_PIN < 0 || AXIS2_ENABLE_PIN >= 0x100
+    #error "Configuration (Config.h): MOUNT_TRACKER requires a dedicated native MCU Dec EN pin."
+  #endif
+  #if AXIS2_ENABLE_PIN == AXIS1_ENABLE_PIN || AXIS2_ENABLE_PIN == AXIS3_ENABLE_PIN || \
+      AXIS2_ENABLE_PIN == AXIS4_ENABLE_PIN || AXIS2_ENABLE_PIN == AXIS5_ENABLE_PIN || \
+      AXIS2_ENABLE_PIN == AXIS6_ENABLE_PIN || AXIS2_ENABLE_PIN == AXIS7_ENABLE_PIN || \
+      AXIS2_ENABLE_PIN == AXIS8_ENABLE_PIN || AXIS2_ENABLE_PIN == AXIS9_ENABLE_PIN || \
+      (defined(SHARED_ENABLE_PIN) && AXIS2_ENABLE_PIN == SHARED_ENABLE_PIN) || \
+      (defined(SHARED_ENABLE_PIN2) && AXIS2_ENABLE_PIN == SHARED_ENABLE_PIN2) || \
+      (defined(SHARED_ENABLE_PIN3) && AXIS2_ENABLE_PIN == SHARED_ENABLE_PIN3)
+    #error "Configuration (Config.h): MOUNT_TRACKER Dec EN pin must not be shared with another axis or shared-enable group."
+  #endif
+#endif
+
 #if MOUNT_STARTUP_MODE < SA_STRICT || MOUNT_STARTUP_MODE > SA_PERMISSIVE
   #error "Configuration (Config.h): Setting MOUNT_STARTUP_MODE unknown, use SA_STRICT, SA_AUTO, or SA_PERMISSIVE"
 #endif
@@ -377,6 +534,39 @@
 
 #if MOUNT_ENABLE_IN_STANDBY != ON && MOUNT_ENABLE_IN_STANDBY != OFF
   #error "Configuration (Config.h): Setting MOUNT_ENABLE_IN_STANDBY unknown, use ON or OFF"
+#endif
+
+#if MOUNT_BRAKE != ON && MOUNT_BRAKE != OFF
+  #error "Configuration (Config.h): Setting MOUNT_BRAKE unknown, use ON or OFF."
+#endif
+#if MOUNT_BRAKE == ON
+  #ifndef MOUNT_PRESENT
+    #error "Configuration (Config.h): MOUNT_BRAKE requires both mount axes."
+  #endif
+  #if MOUNT_ENABLE_IN_STANDBY != ON
+    #error "Configuration (Config.h): MOUNT_BRAKE requires MOUNT_ENABLE_IN_STANDBY ON."
+  #endif
+  #if AXIS1_POWER_DOWN != OFF || AXIS2_POWER_DOWN != OFF
+    #error "Configuration (Config.h): MOUNT_BRAKE requires AXIS1_POWER_DOWN and AXIS2_POWER_DOWN OFF."
+  #endif
+  #if MOUNT_BRAKE_PIN < 0
+    #error "Configuration (Config.h): MOUNT_BRAKE requires MOUNT_BRAKE_PIN."
+  #endif
+  #if MOUNT_BRAKE_HOLD_PIN != OFF && (MOUNT_BRAKE_HOLD_PIN < 0 || MOUNT_BRAKE_PIN == MOUNT_BRAKE_HOLD_PIN)
+    #error "Configuration (Config.h): Optional MOUNT_BRAKE_HOLD_PIN must be a valid pin distinct from MOUNT_BRAKE_PIN."
+  #endif
+  #if MOUNT_BRAKE_PIN >= 0x100 || (MOUNT_BRAKE_HOLD_PIN != OFF && MOUNT_BRAKE_HOLD_PIN >= 0x100)
+    #error "Configuration (Config.h): MOUNT_BRAKE requires native MCU GPIO pins; GPIO_PIN and DAC_PIN are not supported."
+  #endif
+  #if (MOUNT_BRAKE_RELEASE_STATE != HIGH && MOUNT_BRAKE_RELEASE_STATE != LOW) || \
+      (MOUNT_BRAKE_HOLD_STATE != HIGH && MOUNT_BRAKE_HOLD_STATE != LOW)
+    #error "Configuration (Config.h): MOUNT_BRAKE_RELEASE_STATE and MOUNT_BRAKE_HOLD_STATE must be HIGH or LOW."
+  #endif
+  #if MOUNT_BRAKE_STARTUP_DELAY < 0 || MOUNT_BRAKE_STARTUP_DELAY > 10000 || \
+      MOUNT_BRAKE_RELEASE_DELAY < 0 || MOUNT_BRAKE_RELEASE_DELAY > 10000 || \
+      MOUNT_BRAKE_HOLD_DELAY < 0 || MOUNT_BRAKE_HOLD_DELAY > 10000
+    #error "Configuration (Config.h): MOUNT_BRAKE delays must be 0 to 10000 milliseconds."
+  #endif
 #endif
 
 #if ALIGN_MAX_STARS != AUTO && (ALIGN_MAX_STARS < 1 && ALIGN_MAX_STARS > 9)
@@ -456,6 +646,10 @@
 #endif
 
 // PEC (max steps per degree 360000 * 360 degrees)
+#if PEC_FILTER < 0 || PEC_FILTER > 5
+  #error "Configuration (Config.h): Setting PEC_FILTER unknown, use 0 (off) or 1 to 5 (smoothing radius in seconds.)"
+#endif
+
 #if PEC_STEPS_PER_WORM_ROTATION < 0 || PEC_STEPS_PER_WORM_ROTATION > 129600000
   #error "Configuration (Config.h): Setting PEC_STEPS_PER_WORM_ROTATION unknown, use the value 0 to disable or 1 to 129600000 (steps.)"
 #endif
@@ -490,7 +684,7 @@
   #error "Configuration (Config.h): Setting TRACK_COMPENSATION_MEMORY unknown, use OFF or ON."
 #endif
 
-#if TRACK_BACKLASH_RATE < 2 && TRACK_BACKLASH_RATE > 100
+#if TRACK_BACKLASH_RATE < 2 || TRACK_BACKLASH_RATE > 100
   #error "Configuration (Config.h): Setting TRACK_BACKLASH_RATE unknown, use a value between 2 and 100 (x Sidereal.)"
 #endif
 
@@ -505,6 +699,38 @@
 
 #if GOTO_FEATURE == OFF && (MOUNT_TYPE == FORK_TA || MOUNT_TYPE == FORK_TAC)
   #error "Configuration (Config.h): Setting FORK_TA/FORK_TAC not available when GOTO_FEATURE is OFF."
+#endif
+
+#if GOTO_PLANNER != OFF && GOTO_PLANNER != ON
+  #error "Configuration (Config.h): Setting GOTO_PLANNER unknown, use OFF or ON."
+#endif
+
+#if GOTO_FEATURE == OFF && GOTO_PLANNER == ON
+  #error "Configuration (Config.h): Setting GOTO_PLANNER ON requires GOTO_FEATURE ON."
+#endif
+
+#if GOTO_SYNCHRONOUS != OFF && GOTO_SYNCHRONOUS != ON
+  #error "Configuration (Config.h): Setting GOTO_SYNCHRONOUS unknown, use OFF or ON."
+#endif
+
+#if GOTO_FEATURE == OFF && GOTO_SYNCHRONOUS == ON
+  #error "Configuration (Config.h): Setting GOTO_SYNCHRONOUS ON requires GOTO_FEATURE ON."
+#endif
+
+#if GOTO_SYNCHRONOUS == ON && (ODRIVE_SLEW_DIRECT == ON || MKS_SLEW_DIRECT == ON || KTECH_SLEW_DIRECT == ON || SERVO_SLEW_DIRECT == ON)
+  #error "Configuration (Config.h): Setting GOTO_SYNCHRONOUS ON requires ODRIVE_SLEW_DIRECT, MKS_SLEW_DIRECT, KTECH_SLEW_DIRECT and SERVO_SLEW_DIRECT OFF."
+#endif
+
+#if GOTO_PLANNER_GRID != OFF && GOTO_PLANNER_GRID != ON
+  #error "Configuration (Config.h): Setting GOTO_PLANNER_GRID unknown, use OFF or ON."
+#endif
+
+#if GOTO_PLANNER == ON && GOTO_PLANNER_GRID == ON && GOTO_SYNCHRONOUS != ON
+  #error "Configuration (Config.h): Setting GOTO_PLANNER ON requires GOTO_SYNCHRONOUS ON, the planner checks each leg as a straight line."
+#endif
+
+#if GOTO_PLANNER_MAX_WAYPOINTS < 1 || GOTO_PLANNER_MAX_WAYPOINTS > 16
+  #error "Configuration (Config.h): Setting GOTO_PLANNER_MAX_WAYPOINTS invalid, use 1 to 16."
 #endif
 
 // PIER SIDE BEHAVIOUR
@@ -558,16 +784,17 @@
   #error "Configuration (Config.h): Setting PIER_SIDE_SYNC_CHANGE_SIDES unknown, use OFF or ON."
 #endif
 
-static_assert(AXIS1_LIMIT_SYNC == OFF || (AXIS1_LIMIT_SYNC >= 0 && AXIS1_LIMIT_SYNC <= 90),
-  "Configuration (Config.h): Setting AXIS1_LIMIT_SYNC unknown, use OFF or value in the range 0 to 90.");
+static_assert(SYNC_POLE_LIMIT == OFF || (SYNC_POLE_LIMIT >= 60 && SYNC_POLE_LIMIT <= 90),
+  "Configuration (Config.h): Setting SYNC_POLE_LIMIT unknown, use OFF or value in the range 60 to 90.");
 
-static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_SYNC <= 90),
-  "Configuration (Config.h): Setting AXIS2_LIMIT_SYNC unknown, use OFF or value in the range 0 to 90.");
+static_assert(GOTO_TIME_CORRECTION_LIMIT >= 0 && GOTO_TIME_CORRECTION_LIMIT <= 3600,
+  "Configuration (Config.h): GOTO_TIME_CORRECTION_LIMIT must be 0 to 3600 seconds.");
 
-#if PIER_SIDE_SYNC_CHANGE_SIDES == ON
-  static_assert(AXIS1_LIMIT_SYNC == OFF && AXIS2_LIMIT_SYNC == OFF,
-    "Configuration (Config.h): Enabling AXIS1_LIMIT_SYNC or AXIS2_LIMIT_SYNC requires PIER_SIDE_SYNC_CHANGE_SIDES to be OFF.");
-#endif
+static_assert(AXIS1_LIMIT_SYNC == OFF || (AXIS1_LIMIT_SYNC >= 0 && AXIS1_LIMIT_SYNC <= 30),
+  "Configuration (Config.h): Setting AXIS1_LIMIT_SYNC unknown, use OFF or value in the range 0 to 30.");
+
+static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_SYNC <= 30),
+  "Configuration (Config.h): Setting AXIS2_LIMIT_SYNC unknown, use OFF or value in the range 0 to 30.");
 
 #if PIER_SIDE_PREFERRED_DEFAULT < PIER_SIDE_FIRST && PIER_SIDE_PREFERRED_DEFAULT > PIER_SIDE_LAST
   #error "Configuration (Config.h): Setting PIER_SIDE_PREFERRED_DEFAULT unknown, use EAST or WEST or BEST or AUTOMATIC."
@@ -649,9 +876,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS3_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS3_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS3_DRIVER_MODEL == SERVO_TMC2209 || AXIS3_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS3_DRIVER_MODEL == SERVO_TMC2209 || AXIS3_DRIVER_MODEL == SERVO_TMC5160 || AXIS3_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS3_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS3_DRIVER_MICROSTEPS != 256 || AXIS3_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS3_DRIVER_MICROSTEPS must be 256 and AXIS3_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS3_DRIVER_MICROSTEPS must be 256 and AXIS3_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -788,9 +1015,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS4_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS4_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS4_DRIVER_MODEL == SERVO_TMC2209 || AXIS4_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS4_DRIVER_MODEL == SERVO_TMC2209 || AXIS4_DRIVER_MODEL == SERVO_TMC5160 || AXIS4_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS4_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS4_DRIVER_MICROSTEPS != 256 || AXIS4_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS4_DRIVER_MICROSTEPS must be 256 and AXIS4_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS4_DRIVER_MICROSTEPS must be 256 and AXIS4_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -897,9 +1124,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS5_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS5_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS5_DRIVER_MODEL == SERVO_TMC2209 || AXIS5_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS5_DRIVER_MODEL == SERVO_TMC2209 || AXIS5_DRIVER_MODEL == SERVO_TMC5160 || AXIS5_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS5_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS5_DRIVER_MICROSTEPS != 256 || AXIS5_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS5_DRIVER_MICROSTEPS must be 256 and AXIS5_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS5_DRIVER_MICROSTEPS must be 256 and AXIS5_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -1003,9 +1230,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS6_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS6_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS6_DRIVER_MODEL == SERVO_TMC2209 || AXIS6_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS6_DRIVER_MODEL == SERVO_TMC2209 || AXIS6_DRIVER_MODEL == SERVO_TMC5160 || AXIS6_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS6_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS6_DRIVER_MICROSTEPS != 256 || AXIS6_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS6_DRIVER_MICROSTEPS must be 256 and AXIS6_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS6_DRIVER_MICROSTEPS must be 256 and AXIS6_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -1109,9 +1336,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS7_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS7_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS7_DRIVER_MODEL == SERVO_TMC2209 || AXIS7_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS7_DRIVER_MODEL == SERVO_TMC2209 || AXIS7_DRIVER_MODEL == SERVO_TMC5160 || AXIS7_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS7_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS7_DRIVER_MICROSTEPS != 256 || AXIS7_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS7_DRIVER_MICROSTEPS must be 256 and AXIS7_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS7_DRIVER_MICROSTEPS must be 256 and AXIS7_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -1215,9 +1442,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS8_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS8_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS8_DRIVER_MODEL == SERVO_TMC2209 || AXIS8_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS8_DRIVER_MODEL == SERVO_TMC2209 || AXIS8_DRIVER_MODEL == SERVO_TMC5160 || AXIS8_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS8_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS8_DRIVER_MICROSTEPS != 256 || AXIS8_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS8_DRIVER_MICROSTEPS must be 256 and AXIS8_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS8_DRIVER_MICROSTEPS must be 256 and AXIS8_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 
@@ -1321,9 +1548,9 @@ static_assert(AXIS2_LIMIT_SYNC == OFF || (AXIS2_LIMIT_SYNC >= 0 && AXIS2_LIMIT_S
   #if AXIS9_DRIVER_IGOTO != OFF
     #error "Configuration (Config.h): Setting AXIS9_DRIVER_IGOTO must be OFF for servo mode."
   #endif
-  #if (AXIS9_DRIVER_MODEL == SERVO_TMC2209 || AXIS9_DRIVER_MODEL == SERVO_TMC5160) && \
+  #if (AXIS9_DRIVER_MODEL == SERVO_TMC2209 || AXIS9_DRIVER_MODEL == SERVO_TMC5160 || AXIS9_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS9_DRIVER_MODEL == SERVO_TMC5160_PIO) && \
       (AXIS9_DRIVER_MICROSTEPS != 256 || AXIS9_DRIVER_MICROSTEPS_GOTO != OFF)
-    #error "Configuration (Config.h): Settings AXIS9_DRIVER_MICROSTEPS must be 256 and AXIS9_DRIVER_MICROSTEPS_GOTO must be OFF for SERVO_TMC2209/SERVO_TMC5160."
+    #error "Configuration (Config.h): Settings AXIS9_DRIVER_MICROSTEPS must be 256 and AXIS9_DRIVER_MICROSTEPS_GOTO must be OFF for TMC stepper servo drivers."
   #endif
 #endif
 

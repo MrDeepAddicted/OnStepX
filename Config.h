@@ -142,8 +142,8 @@
                                           //         SA_AUTO keeps legacy immediate goto only when no absolute position source
                                           //         is present and coordinate memory is OFF.
 
-#define MOUNT_COORDS          TOPOCENTRIC // ...RIC, Applies refraction to coordinates to/from OnStep, except exactly         Infreq
-                                          //              at the poles. Use TOPO_STRICT to apply refraction even in that case.
+#define MOUNT_COORDS          TOPOCENTRIC // ...RIC, Applies refraction to coordinates to/from OnStep, eased off within       Infreq
+                                          //              2x refraction of the poles. Use TOPO_STRICT to apply refraction in full there.
                                           //              Use OBSERVED_PLACE for no refraction.
 
 #define MOUNT_COORDS_MEMORY           OFF //    OFF, ON Remembers approximate mount coordinates across power cycles.          Option
@@ -214,6 +214,9 @@
 #define GOTO_OFFSET                  0.25 //   0.25, Offset in deg's for goto target unidirectional approach, 0.0 disables    Adjust
 #define GOTO_OFFSET_ALIGN             OFF //    OFF, ON skips final phase of goto for align stars so user tends to approach   Option
                                           //         from the correct direction when centering.
+#define GOTO_SYNCHRONOUS              OFF //    OFF, ON both axes start and stop together, each goto leg a straight line.     Option
+#define GOTO_PLANNER                  OFF //    OFF, ON plans gotos around the overhead limit, needs GOTO_SYNCHRONOUS ON.     Option
+#define GOTO_PLANNER_CELL            20.0 //   20.0, n, (degrees.) 5 to 30. Grid cell size gotos are planned through.         Infreq
 
 // PIER SIDE BEHAVIOUR --------------------------------------- see https://onstep.groups.io/g/main/wiki/Configuration_Mount#PIERSIDE
 #define MFLIP_HOME_DEFAULT          VISIT //  VISIT, OFF, VISIT, PAUSE Select meridian flip home waypoint behavior.           Option

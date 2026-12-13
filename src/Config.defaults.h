@@ -17,7 +17,7 @@
 #define PRODUCT_DESCRIPTION           HOST_NAME
 #endif
 
-// use the HAL specified default NV driver
+// Use the pinmap default, platform EEPROM/emulation, or ZS-042 AT24C32 fallback.
 #ifndef NV_DRIVER
 #define NV_DRIVER                     NV_DEFAULT
 #endif
@@ -42,10 +42,11 @@
 #endif
 
 // flag hardware SPI as active
-#ifdef DRIVER_TMC_STEPPER_HW_SPI
-#ifndef DRIVER_TMC_STEPPER
-#define DRIVER_TMC_STEPPER
+#ifndef STEP_DIR_PIO
+#define STEP_DIR_PIO                  OFF                         // ON selects PIO for all local step/dir axes on Arduino-Pico
 #endif
+
+#if defined(DRIVER_TMC_STEPPER_HW_SPI) || defined(DRIVER_TMC_HW_SPI) || defined(DRIVER_TMC_SPI_BUS)
 #define USES_HW_SPI
 #endif
 
@@ -251,7 +252,7 @@
 #define AXIS1_LIMIT_MAX               180                         // in degrees
 #endif
 #ifndef AXIS1_LIMIT_SYNC
-#define AXIS1_LIMIT_SYNC              OFF                         // sync limit in degrees, or OFF
+#define AXIS1_LIMIT_SYNC              OFF                         // Default sync limit in degrees (0 to 30), or OFF (NV saved)
 #endif
 #ifndef AXIS1_SENSE_HOME
 #define AXIS1_SENSE_HOME              OFF                         // HIGH or LOW state when clockwise of home position, seen from front
@@ -277,6 +278,9 @@
 
 #if AXIS1_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS1_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS1_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS1_STEP_DIR_PRESENT) || AXIS1_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS1_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS1_STEP_STATE
   #define AXIS1_STEP_STATE              HIGH                      // default signal transition state for a step
@@ -424,7 +428,7 @@
 #define AXIS2_LIMIT_MAX               90                          // in degrees
 #endif
 #ifndef AXIS2_LIMIT_SYNC
-#define AXIS2_LIMIT_SYNC              OFF                         // sync limit in degrees, or OFF
+#define AXIS2_LIMIT_SYNC              OFF                         // Default sync limit in degrees (0 to 30), or OFF (NV saved)
 #endif
 #ifndef AXIS2_SENSE_HOME
 #define AXIS2_SENSE_HOME              OFF                         // HIGH or LOW state when clockwise of home position, seen from above
@@ -450,6 +454,9 @@
 
 #if AXIS2_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS2_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS2_STEP_DIR_PRESENT) || AXIS2_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS2_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS2_STEP_STATE
   #define AXIS2_STEP_STATE              HIGH
@@ -636,6 +643,9 @@
 #ifndef MOUNT_COORDS_MEMORY
 #define MOUNT_COORDS_MEMORY           OFF                         // ON Enables mount position memory
 #endif
+#ifndef MOUNT_TRACKER
+#define MOUNT_TRACKER                 OFF                         // ON allows reboot-only Tracker selection through SWS/:SXEM,5#
+#endif
 // SA_STRICT requires an authority source
 // SA_AUTO grants legacy session trust only when neither paired absolute authority nor coordinate memory are configured
 // SA_PERMISSIVE always grants boot trust
@@ -647,6 +657,24 @@
 #endif
 #ifndef MOUNT_ENABLE_IN_STANDBY
 #define MOUNT_ENABLE_IN_STANDBY       OFF                         // ON Enables mount motor drivers in standby
+#endif
+#ifndef MOUNT_BRAKE
+#define MOUNT_BRAKE                   OFF                         // ON releases the mount brakes once at startup; faults latch until reboot
+#endif
+#ifndef MOUNT_BRAKE_RELEASE_STATE
+#define MOUNT_BRAKE_RELEASE_STATE     HIGH                        // output level that releases the brake(s)
+#endif
+#ifndef MOUNT_BRAKE_HOLD_STATE
+#define MOUNT_BRAKE_HOLD_STATE        MOUNT_BRAKE_RELEASE_STATE    // output level that supplies the lower holding current
+#endif
+#ifndef MOUNT_BRAKE_STARTUP_DELAY
+#define MOUNT_BRAKE_STARTUP_DELAY     250                         // wait after calibration and motor enable before brake release, in ms
+#endif
+#ifndef MOUNT_BRAKE_RELEASE_DELAY
+#define MOUNT_BRAKE_RELEASE_DELAY     500                         // brake release time before hold handoff or normal operation, in ms
+#endif
+#ifndef MOUNT_BRAKE_HOLD_DELAY
+#define MOUNT_BRAKE_HOLD_DELAY        100                         // overlap after applying hold current before removing high current, in ms
 #endif
 #ifndef MOUNT_AUTO_HOME_DEFAULT
 #define MOUNT_AUTO_HOME_DEFAULT       OFF                         // ON default find home at boot
@@ -798,6 +826,9 @@
 #ifndef PEC_BUFFER_SIZE_LIMIT
 #define PEC_BUFFER_SIZE_LIMIT         720                         // fixed PEC buffer maximum size
 #endif
+#ifndef PEC_FILTER
+#define PEC_FILTER                    4                           // playback smoothing radius, 0=off or +/-1 to 5 sidereal seconds
+#endif
 #ifndef PEC_SENSE
 #define PEC_SENSE                     OFF
 #endif
@@ -843,6 +874,9 @@
 #ifndef GOTO_FEATURE
 #define GOTO_FEATURE                  ON                          // OFF disables goto functionality
 #endif
+#ifndef GOTO_TIME_CORRECTION_LIMIT
+#define GOTO_TIME_CORRECTION_LIMIT     60                          // maximum clock correction in seconds during a goto; larger updates abort
+#endif
 #ifndef SLEW_RATE_BASE_DESIRED
 #define SLEW_RATE_BASE_DESIRED        1.0                         // *desired* maximum slew rate, actual slew rate depends on many factors
 #endif
@@ -870,6 +904,26 @@
 #ifndef GOTO_REFINE_STAGES
 #define GOTO_REFINE_STAGES           1                            // number of times to perform the goto refinement stage
 #endif
+#ifndef GOTO_PLANNER
+#define GOTO_PLANNER                  OFF                         // ON runs gotos through the waypoints of a planning engine
+#endif
+#ifndef GOTO_SYNCHRONOUS
+#define GOTO_SYNCHRONOUS              OFF                         // ON scales the axis rates so both axes move on a straight line
+#endif                                                            // in axis coordinates, starting and stopping together
+#ifndef GOTO_PLANNER_GRID
+#define GOTO_PLANNER_GRID             ON                          // ON uses the grid planning engine, OFF for an engine supplied elsewhere
+#endif
+#ifndef GOTO_PLANNER_MARGIN
+#define GOTO_PLANNER_MARGIN           2.0                         // degrees, a route keeps at least this clear of each zone and limit
+#endif
+#ifndef GOTO_PLANNER_CELL
+#define GOTO_PLANNER_CELL             20.0                        // degrees, size of the grid cells routes are found through
+#endif
+#ifndef GOTO_PLANNER_MAX_WAYPOINTS
+#define GOTO_PLANNER_MAX_WAYPOINTS    4                           // most waypoints in a planned route
+#endif
+                                                                  // GOTO_PLANNER_BOXES {{a1 min, a1 max, a2 min, a2 max}, ...}
+                                                                  // optional zones to keep clear, instrument axis degrees
 
 // meridian flip, pier side
 #ifndef MFLIP_HOME_DEFAULT
@@ -927,6 +981,10 @@
 
 #ifndef ALIGN_MODEL_MEMORY
 #define ALIGN_MODEL_MEMORY            OFF                         // restores any pointing model saved in NV at startup
+#endif
+
+#ifndef SYNC_POLE_LIMIT
+#define SYNC_POLE_LIMIT               85                          // Default Eq sync/align maximum |Dec| (60 to 90 degrees); 90 or OFF is unlimited (NV saved)
 #endif
 
 #define HIGH_SPEED_ALIGN
@@ -992,6 +1050,9 @@
 #endif
 #if AXIS3_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS3_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS3_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS3_STEP_DIR_PRESENT) || AXIS3_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS3_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS3_STEP_STATE
   #define AXIS3_STEP_STATE              HIGH
@@ -1028,7 +1089,7 @@
   #endif
 #endif
 
-#if AXIS3_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS3_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS3_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS3_SERVO_PRESENT
 
   #ifndef AXIS3_SERVO_PH1_STATE
@@ -1179,6 +1240,9 @@
 
 #if AXIS4_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS4_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS4_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS4_STEP_DIR_PRESENT) || AXIS4_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS4_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS4_STEP_STATE
   #define AXIS4_STEP_STATE              HIGH
@@ -1215,7 +1279,7 @@
   #endif
 #endif
 
-#if AXIS4_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS4_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS4_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS4_SERVO_PRESENT
 
   #ifndef AXIS4_SERVO_PH1_STATE
@@ -1343,6 +1407,9 @@
 
 #if AXIS5_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS5_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS5_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS5_STEP_DIR_PRESENT) || AXIS5_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS5_DRIVER_MODEL == SERVO_TMC5160_PIO
   
   #ifndef AXIS5_STEP_STATE
   #define AXIS5_STEP_STATE              HIGH
@@ -1379,7 +1446,7 @@
   #endif
 #endif
 
-#if AXIS5_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS5_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS5_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS5_SERVO_PRESENT
 
   #ifndef AXIS5_SERVO_PH1_STATE
@@ -1516,6 +1583,9 @@
 
 #if AXIS6_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS6_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS6_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS6_STEP_DIR_PRESENT) || AXIS6_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS6_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS6_STEP_STATE
   #define AXIS6_STEP_STATE              HIGH
@@ -1552,7 +1622,7 @@
   #endif
 #endif
 
-#if AXIS6_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS6_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS6_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS6_SERVO_PRESENT
 
   #ifndef AXIS6_SERVO_PH1_STATE
@@ -1679,6 +1749,9 @@
 #endif
 #if AXIS7_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS7_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS7_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS7_STEP_DIR_PRESENT) || AXIS7_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS7_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS7_STEP_STATE
   #define AXIS7_STEP_STATE              HIGH
@@ -1715,7 +1788,7 @@
   #endif
 #endif
 
-#if AXIS7_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS7_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS7_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS7_SERVO_PRESENT
 
   #ifndef AXIS7_SERVO_PH1_STATE
@@ -1843,6 +1916,9 @@
 
 #if AXIS8_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS8_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS8_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS8_STEP_DIR_PRESENT) || AXIS8_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS8_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS8_STEP_STATE
   #define AXIS8_STEP_STATE              HIGH
@@ -1879,7 +1955,7 @@
   #endif
 #endif
 
-#if AXIS8_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS8_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS8_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS8_SERVO_PRESENT
 
   #ifndef AXIS8_SERVO_PH1_STATE
@@ -2007,6 +2083,9 @@
 
 #if AXIS9_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS9_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS9_STEP_DIR_PRESENT
+#endif
+
+#if defined(AXIS9_STEP_DIR_PRESENT) || AXIS9_DRIVER_MODEL == SERVO_TMC2240_PIO || AXIS9_DRIVER_MODEL == SERVO_TMC5160_PIO
 
   #ifndef AXIS9_STEP_STATE
   #define AXIS9_STEP_STATE              HIGH
@@ -2043,7 +2122,7 @@
   #endif
 #endif
 
-#if AXIS9_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= SERVO_DRIVER_LAST
+#if AXIS9_DRIVER_MODEL >= SERVO_DRIVER_FIRST && AXIS9_DRIVER_MODEL <= SERVO_DRIVER_LAST
   #define AXIS9_SERVO_PRESENT
 
   #ifndef AXIS9_SERVO_PH1_STATE
@@ -2134,14 +2213,21 @@
 #if DRIVER_CHECK(TMC2160)
   #define TMC2160_PRESENT
 #endif
-#if DRIVER_CHECK(TMC2208)
+#if DRIVER_CHECK(TMC2240)
+  #define TMC2240_PRESENT
+#endif
+#if DRIVER_CHECK(TMC2208) || DRIVER_CHECK(TMC2225)
   #define TMC2208_PRESENT
+#endif
+#if DRIVER_CHECK(TMC2225)
+  #define TMC2225_PRESENT
 #endif
 #if DRIVER_CHECK(TMC2209)
   #define TMC2209_PRESENT
 #endif
 #if DRIVER_CHECK(TMC2226)
   #define TMC2209_PRESENT
+  #define TMC2226_PRESENT
 #endif
 #if DRIVER_CHECK(TMC2660)
   #define TMC2660_PRESENT
@@ -2154,7 +2240,7 @@
 #endif
 
 #if defined(TMC2130_PRESENT) || defined(TMC2160_PRESENT) || defined(TMC2660_PRESENT) || \
-    defined(TMC5160_PRESENT) || defined(TMC5161_PRESENT)
+    defined(TMC5160_PRESENT) || defined(TMC5161_PRESENT) || defined(TMC2240_PRESENT)
   #define STEP_DIR_TMC_SPI_PRESENT
 #endif
 
@@ -2185,19 +2271,31 @@
 #if DRIVER_CHECK(SERVO_TMC5160)
   #define SERVO_TMC5160_PRESENT
 #endif
+#if DRIVER_CHECK(SERVO_TMC2240_PIO)
+  #define SERVO_TMC2240_PIO_PRESENT
+#endif
+#if DRIVER_CHECK(SERVO_TMC5160_PIO)
+  #define SERVO_TMC5160_PIO_PRESENT
+#endif
+#if defined(SERVO_TMC2240_PIO_PRESENT) || defined(SERVO_TMC5160_PIO_PRESENT)
+  #define SERVO_TMC_PIO_PRESENT
+#endif
 #if DRIVER_CHECK(SERVO_KTECH)
   #define SERVO_KTECH_PRESENT
 #endif
 
 #if defined(SERVO_PE_PRESENT) || defined(SERVO_EE_PRESENT) || defined(SERVO_TMC2130_DC_PRESENT) || \
     defined(SERVO_TMC5160_DC_PRESENT) || defined(SERVO_TMC2209_PRESENT) || defined(SERVO_TMC5160_PRESENT) || \
-    defined(SERVO_KTECH_PRESENT)
+    defined(SERVO_KTECH_PRESENT) || defined(SERVO_TMC_PIO_PRESENT)
   #define SERVO_MOTOR_PRESENT
 #endif
 
 // flag presence of ODRIVE motors
 #if defined(AXIS1_ODRIVE_PRESENT) || defined(AXIS2_ODRIVE_PRESENT)
   #define ODRIVE_MOTOR_PRESENT
+  #ifndef ODRIVE_ABSOLUTE
+    #define ODRIVE_ABSOLUTE OFF
+  #endif
 #endif
 
 // flag presence of KTECH motors

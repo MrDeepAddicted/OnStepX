@@ -58,6 +58,9 @@ class Guide {
     // stop both axes of guide
     void stop();
 
+    // end tracking corrections immediately so another operation can proceed
+    void stopPulseGuides();
+
     // abort both axes of guide
     void abort();
 
@@ -90,6 +93,9 @@ class Guide {
     GuideSettings settings = { GR_HALF, GR_20X, GR_20X };
 
   private:
+    // preserve elapsed PEC guide motion before changing the RA correction rate
+    void setRateAxis1(float rate);
+
     // apply the guide duration policy, including the safety limit used while soft limits are disabled
     void finalizeTimeLimit(unsigned long &guideTimeLimit);
 
@@ -106,7 +112,7 @@ class Guide {
     bool validAxis2(GuideAction guideAction);
 
     // general validation of guide request
-    CommandError validate(int axis, GuideAction guideAction);
+    CommandError validate(int axis, GuideAction guideAction, bool pulseGuide = false);
 
     // start axis1 movement
     void axis1AutoSlew(GuideAction guideAction);

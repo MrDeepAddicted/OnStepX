@@ -83,7 +83,12 @@ void Transform::nativeToMount(Coordinate *coord, double *a1, double *a2) {
 
 void Transform::mountToTopocentric(Coordinate *coord) {
   mountToObservedPlace(coord);
+  // Alt/Alt model corrections update aa1/aa2; refraction operates on h/d.
+  if (mountType == ALTALT) aaToEqu(coord);
+
   observedPlaceToTopocentric(coord);
+  // Keep the Alt/Alt coordinates consistent with the corrected h/d.
+  if (mountType == ALTALT) equToAa(coord);
 }
 
 void Transform::mountToObservedPlace(Coordinate *coord) {
@@ -103,7 +108,13 @@ void Transform::observedPlaceToTopocentric(Coordinate *coord) {
     #else  
       if (fabs(coord->d - Deg90) < OneArcSec || fabs(coord->d + Deg90) < OneArcSec) return; else equToHor(coord);
     #endif
-    coord->a -= apparentRefrac(coord->a);
+    double r = apparentRefrac(coord->a);
+    #if MOUNT_COORDS != TOPO_STRICT
+      // near the pole, cap the correction at half the distance to it so the position still circles
+      // the pole as axis1 turns (otherwise RA stops following axis1 within about the refraction amount of the pole)
+      r = fmin(r, (double)(Deg90 - fabs(coord->d))/2.0);
+    #endif
+    coord->a -= r;
     horToEqu(coord);
   } else coord->a -= apparentRefrac(coord->a);
 }
@@ -138,12 +149,19 @@ void Transform::topocentricToObservedPlace(Coordinate *coord) {
     #else
       if (fabs(coord->d - Deg90) < OneArcSec || fabs(coord->d + Deg90) < OneArcSec) return; else equToHor(coord);
     #endif
-    coord->a += trueRefrac(coord->a);
+    double r = trueRefrac(coord->a);
+    #if MOUNT_COORDS != TOPO_STRICT
+      // the same cap, half the observed distance s to the pole, found from this distance t with x its
+      // part toward the zenith: near the pole s^2 = (x + s/2)^2 + (t^2 - x^2)
+      double t = Deg90 - fabs(coord->d), x = t*cos(coord->h);
+      r = fmin(r, (x + sqrt(x*x + 3.0*t*t))/3.0);
+    #endif
+    coord->a += r;
     horToEqu(coord);
   } else coord->a += trueRefrac(coord->a);
 }
 
-Coordinate Transform::instrumentToMount(double a1, double a2) {
+Coordinate Transform::instrumentToMount(double a1, double a2, PierSide lastPierSide, double poleTolerance) {
   Coordinate mount = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, PIER_SIDE_NONE};
 
   #if AXIS2_TANGENT_ARM_CORRECTION == ON
@@ -151,13 +169,23 @@ Coordinate Transform::instrumentToMount(double a1, double a2) {
   #endif
 
   if (site.location.latitude >= 0.0 || mountType == ALTAZM) {
-    if (a2 > Deg90) {
+    bool west = a2 > Deg90;
+    if (fabs(a2 - (double)Deg90) <= poleTolerance && (lastPierSide == PIER_SIDE_EAST || lastPierSide == PIER_SIDE_WEST)) {
+      a2 = (double)Deg90;
+      west = lastPierSide == PIER_SIDE_WEST;
+    }
+    if (west) {
       mount.pierSide = PIER_SIDE_WEST;
       a1 -= Deg180;
       a2  = Deg180 - a2;
     } else mount.pierSide = PIER_SIDE_EAST;
   } else {
-    if (a2 < -Deg90) {
+    bool west = a2 < -Deg90;
+    if (fabs(a2 + (double)Deg90) <= poleTolerance && (lastPierSide == PIER_SIDE_EAST || lastPierSide == PIER_SIDE_WEST)) {
+      a2 = -(double)Deg90;
+      west = lastPierSide == PIER_SIDE_WEST;
+    }
+    if (west) {
       mount.pierSide = PIER_SIDE_WEST;
       a1 -= Deg180;
       a2  = (-Deg180) - a2;
@@ -218,7 +246,7 @@ void Transform::rightAscensionToHourAngle(Coordinate *coord, bool native) {
 void Transform::equToHor(Coordinate *coord) {
   double cosHA  = cos(coord->h);
   double sinAlt = sin(coord->d)*site.locationEx.latitude.sine + cos(coord->d)*site.locationEx.latitude.cosine*cosHA;  
-  coord->a      = asin(sinAlt);
+  coord->a      = asin(fmax(-1.0, fmin(1.0, sinAlt)));
   double t1     = sin(coord->h);
   double t2     = cosHA*site.locationEx.latitude.sine - tan(coord->d)*site.locationEx.latitude.cosine;
   // handle degenerate coordinates near the poles
@@ -233,13 +261,13 @@ void Transform::equToHor(Coordinate *coord) {
 void Transform::equToAlt(Coordinate *coord) {
   double cosHA  = cos(coord->h);
   double sinAlt = sin(coord->d)*site.locationEx.latitude.sine + cos(coord->d)*site.locationEx.latitude.cosine*cosHA;  
-  coord->a      = asin(sinAlt);
+  coord->a      = asin(fmax(-1.0, fmin(1.0, sinAlt)));
 }
 
 void Transform::horToEqu(Coordinate *coord) { 
   double cosAzm = cos(coord->z);
   double sinDec = sin(coord->a)*site.locationEx.latitude.sine + cos(coord->a)*site.locationEx.latitude.cosine*cosAzm;  
-  coord->d      = asin(sinDec); 
+  coord->d      = asin(fmax(-1.0, fmin(1.0, sinDec))); 
   double t1     = sin(coord->z);
   double t2     = cosAzm*site.locationEx.latitude.sine - tan(coord->a)*site.locationEx.latitude.cosine;
   coord->h      = atan2(t1, t2);
@@ -250,7 +278,7 @@ void Transform::horToEqu(Coordinate *coord) {
 void Transform::aaToHor(Coordinate *coord) {
   double cosAA1 = cos(coord->aa1);
   double sinAlt = cos(coord->aa2)*cosAA1;  
-  coord->a      = asin(sinAlt);
+  coord->a      = asin(fmax(-1.0, fmin(1.0, sinAlt)));
   double t1     = sin(coord->aa1);
   double t2     = -tan(coord->aa2);
   // handle degenerate coordinates near the poles
@@ -265,7 +293,7 @@ void Transform::aaToHor(Coordinate *coord) {
 void Transform::horToAa(Coordinate *coord) { 
   double cosAzm = cos(coord->z);
   double sinAA2 = cos(coord->a)*cosAzm;  
-  coord->aa2    = asin(sinAA2); 
+  coord->aa2    = asin(fmax(-1.0, fmin(1.0, sinAA2))); 
   double t1     = sin(coord->z);
   double t2     = -tan(coord->a);
   coord->aa1    = atan2(t1, t2);
@@ -274,6 +302,8 @@ void Transform::horToAa(Coordinate *coord) {
 }
 
 double Transform::trueRefrac(double altitude) {
+  // Hold the correction below -1 degree to avoid the formula's below-horizon singularities.
+  if (altitude < degToRad(-1.0)) altitude = degToRad(-1.0);
   float pressure = 1010.0F;
   float temperature = 10.0F;
   if (!isnan(weather.getPressure())) pressure = weather.getPressure();

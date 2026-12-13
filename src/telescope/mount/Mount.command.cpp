@@ -225,7 +225,11 @@ bool Mount::command(char *reply, char *command, char *parameter, bool *suppressF
               bool flushOk = !nv().active().hasCommit() || nv().active().commit() == NvDevice::IoStatus::Ok;
               const uint32_t startMs = millis();
               const uint32_t timeoutMs = 5000;
-              while (flushOk && !nv().active().commitDone() && (uint32_t)(millis() - startMs) < timeoutMs) { tasks.yield(1); }
+              // The lower-priority NV service cannot run when this command yields.
+              while (flushOk && !nv().active().commitDone() && (uint32_t)(millis() - startMs) < timeoutMs) {
+                nv().poll();
+                tasks.yield(1);
+              }
               if (flushOk && nv().active().commitDone()) {
                 VLF("MSG: Mount, resetting OnStep...");
                 tasks.yield(1000);
@@ -239,7 +243,7 @@ bool Mount::command(char *reply, char *command, char *parameter, bool *suppressF
         #endif
 
         #if MOUNT_COORDS_MEMORY == ON
-          if (!handled && !goTo.absoluteEncodersPresent) {
+          if (!handled && !hasAbsoluteEncoders()) {
             CommandError e = home.reset(true, true);
             if (e != CE_NONE) { *commandError = e; return true; }
 
@@ -342,7 +346,7 @@ bool Mount::command(char *reply, char *command, char *parameter, bool *suppressF
             if (absoluteAuthority) {
               captureNominalIndexPositions();
               startupAuthority.setTrusted(true);
-              goTo.absoluteEncodersPresent = true;
+              swsAbsoluteEncodersPresent = true;
               goTo.encodersPresent = true;
               VLF("MSG: Mount, sync from trusted paired absolute SWS encoders");
             }
@@ -352,12 +356,15 @@ bool Mount::command(char *reply, char *command, char *parameter, bool *suppressF
         }
       } else
 
-      // :SXEM,[n]#   Set mount type (for next restart) where n=0 for default
+      // :SXEM,[n]#   Set mount type (for next restart), 0 default or 5 Tracker
       //              Return: 0 on failure
       //                      1 on success
       if (parameter[0] == 'E' && parameter[1] == 'M') {
         long mountType = atol(&parameter[3]);
         if (mountType == 0 ||
+            #if MOUNT_TRACKER == ON
+              mountType == TRACKER ||
+            #endif
             (mountType == GEM && AXIS1_WRAP == OFF) ||
             (mountType == FORK && AXIS1_WRAP == OFF) ||
             (mountType == ALTAZM && AXIS2_TANGENT_ARM == OFF)) {
@@ -468,12 +475,12 @@ bool Mount::command(char *reply, char *command, char *parameter, bool *suppressF
       if (arcSecs >= 0 && arcSecs <= 3600) {
         if (parameter[0] == 'D') {
           settings.backlash.axis2 = arcsecToRad(arcSecs);
-          axis2.setBacklash(settings.backlash.axis2);
+          if (park.state != PS_PARKING) axis2.setBacklash(settings.backlash.axis2);
           nv().kv().put(nvKey, settings);
         } else
         if (parameter[0] == 'R') {
           settings.backlash.axis1 = arcsecToRad(arcSecs);
-          axis1.setBacklash(settings.backlash.axis1);
+          if (park.state != PS_PARKING) axis1.setBacklash(settings.backlash.axis1);
           nv().kv().put(nvKey, settings);
         } else *commandError = CE_CMD_UNKNOWN;
       } else *commandError = CE_PARAM_RANGE;

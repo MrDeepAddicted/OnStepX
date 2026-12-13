@@ -110,8 +110,7 @@ bool Telescope::command(char reply[], char command[], char parameter[], bool *su
       if (command[1] == '+') reticleBrightness -= scale;
       if (reticleBrightness < 0) reticleBrightness = 0;
 
-      float duty = (float)reticleBrightness*(1.0F/255.0F);
-      analog.write(RETICLE_LED_PIN, RETICLE_LED_INVERT == ON ? duty : 1.0F - duty);
+      writeReticleBrightness();
 
       #if RETICLE_LED_MEMORY == ON
         nv().kv().put("TELESCOPE_SETTINGS", reticleBrightness);
@@ -140,11 +139,19 @@ bool Telescope::command(char reply[], char command[], char parameter[], bool *su
     if (command[1] == 'R' && parameter[0] == 'E' && parameter[1] == 'S' && parameter[2] == 'E' && parameter[3] == 'T' && parameter[4] == 0) {
 
       #ifdef HAL_RESET
+        #ifdef MOUNT_PRESENT
+          mount.enable(false);
+        #endif
         VLF("MSG: Mount, flushing NV/EEPROM before reset...");
         bool flushOk = !nv().active().hasCommit() || nv().active().commit() == NvDevice::IoStatus::Ok;
         const uint32_t startMs = millis();
         const uint32_t timeoutMs = 30000;
-        while (flushOk && !nv().active().commitDone() && (uint32_t)(millis() - startMs) < timeoutMs) { tasks.yield(1); }
+        // The priority-7 NV service cannot run while this priority-5 command
+        // yields. Service it explicitly so cached writes can finish.
+        while (flushOk && !nv().active().commitDone() && (uint32_t)(millis() - startMs) < timeoutMs) {
+          nv().poll();
+          tasks.yield(1);
+        }
         if (flushOk && nv().active().commitDone()) {
           VLF("MSG: Mount, resetting OnStep...");
           tasks.yield(1000);
@@ -158,10 +165,24 @@ bool Telescope::command(char reply[], char command[], char parameter[], bool *su
       *numericReply = false;
     } else
 
-    // :ENVRESET# Wipe flash
+    // :ENVRESET# Reset NV memory to defaults on the next boot
     if (command[1] == 'N' && parameter[0] == 'V' && parameter[1] == 'R' && parameter[2] == 'E' && parameter[3] == 'S' && parameter[4] == 'E' && parameter[5] == 'T' && parameter[6] == 0) {
-      nv().volume().invalidateNextMount();
-      strcpy(reply, "NV memory will be cleared on the next boot.");
+      bool flushOk = nv().volume().invalidateNextMount() == NvVolume::Status::Ok;
+      if (flushOk && nv().active().hasCommit()) flushOk = nv().active().commit() == NvDevice::IoStatus::Ok;
+      const uint32_t startMs = millis();
+      const uint32_t timeoutMs = 30000;
+      // Service NV here: yielding from a command cannot run its lower-priority task.
+      while (flushOk && !nv().active().commitDone() && (uint32_t)(millis() - startMs) < timeoutMs) {
+        nv().poll();
+        tasks.yield(1);
+      }
+      if (flushOk && nv().active().commitDone()) {
+        strcpy(reply, "NV memory will be cleared on the next boot.");
+      } else {
+        DLF("WRN: Mount, NV reset write failed or timed out");
+        *commandError = CE_0;
+        strcpy(reply, "NV reset failed; retry before rebooting.");
+      }
       *numericReply = false;
     } else
 
@@ -182,8 +203,7 @@ bool Telescope::command(char reply[], char command[], char parameter[], bool *su
         SERIAL_A.println("The SWS microcontroller will now be connected to USB for flashing firmware.");
         SERIAL_A.println("Once done uploading power cycle or reboot to restore normal operation.");
         tasks.yield(1000);
-        pinModeEx(ADDON_SELECT_PIN, OUTPUT);
-        digitalWriteEx(ADDON_SELECT_PIN, LOW);
+        pinModeEx2(ADDON_SELECT_PIN, OUTPUT, LOW);
       } else
     #endif
     *commandError = CE_CMD_UNKNOWN;

@@ -11,6 +11,7 @@
 #include "../../Telescope.h"
 #include "../park/Park.h"
 #include "../home/Home.h"
+#include "../goto/Goto.h"
 #include "../limits/Limits.h"
 #include "../Mount.h"
 #include "../startupAuthority/StartupAuthority.h"
@@ -27,42 +28,44 @@ IRAM_ATTR void clockTickWrapper() { fracLAST++; }
 #if TIME_LOCATION_SOURCE == GPS
   void gpsCheck() {
     if (site.tls->isReady()) {
-      VLF("MSG: Mount, getting site from GPS");
-      double latitude, longitude;
-      float elevation;
-      site.tls->getSite(latitude, longitude, elevation);
-      site.location.latitude = degToRad(latitude);
-      site.location.longitude = degToRad(longitude);
-      site.location.elevation = degToRad(elevation);
-      strcpy(site.location.name, "GPS");
-      site.updateLocation();
-      if (mount.isHome()) home.init();
-
       JulianDate jd;
       VLF("MSG: Mount, getting date/time from GPS");
-      unsigned long syncTimeout = millis() + 1000U;
-      while (!site.tls->get(jd) && (long)(millis() - syncTimeout) < 0) { };
-      if ((long)(millis() - syncTimeout) < 0) {
+      // get() revalidates buffered fixes and may wait a full second for PPS.
+      // Commit the location only after the complete time/location handoff succeeds.
+      if (site.tls->get(jd)) {
+        VLF("MSG: Mount, getting site from GPS");
+        double latitude, longitude;
+        float elevation;
+        site.tls->getSite(latitude, longitude, elevation);
+        site.location.latitude = degToRad(latitude);
+        site.location.longitude = degToRad(longitude);
+        site.location.elevation = elevation;
+        strcpy(site.location.name, "GPS");
+
         site.dateIsReady = true;
         site.timeIsReady = true;
+        // Apply the sampled time before location/home updates can consume time.
         site.setDateTime(jd);
+        site.updateLocation();
+        if (mount.isHome()) home.init();
         site.updateTLS();
-      } else {
-        VLF("MSG: Mount, GPS timed out getting date/time from GPS");
-        initError.tls = true; 
+
+        VLF("MSG: Mount, stopping GPS monitor task");
+        tasks.setDurationComplete(tasks.getHandleByName("gpsChk"));
+        return;
       }
-
-      VLF("MSG: Mount, stopping GPS monitor task");
-      tasks.setDurationComplete(tasks.getHandleByName("gpsChk"));
-    } else
-
-    if ((long)(millis() - site.updateTimeoutTime) > 0) {
-      DLF("WRN: Mount, GPS timed out stopping monitor task");
-      tasks.setDurationComplete(tasks.getHandleByName("gpsChk"));
-      DLF("WRN: TLS, GPS timed out stopping GPS polling task");
-      tasks.setDurationComplete(tasks.getHandleByName("gpsPoll"));
-      initError.tls = true; 
+      // A fix lost during handoff can recover on a later check.
     }
+
+    #if GPS_TIMEOUT_MINUTES > 0
+      if ((long)(millis() - site.updateTimeoutTime) > 0) {
+        DLF("WRN: Mount, GPS timed out stopping monitor task");
+        tasks.setDurationComplete(tasks.getHandleByName("gpsChk"));
+        DLF("WRN: TLS, GPS timed out closing receiver and stopping polling task");
+        site.tls->stop();
+        initError.tls = true;
+      }
+    #endif
   }
 #endif
 
@@ -164,7 +167,11 @@ void Site::init() {
         #if TIME_LOCATION_SOURCE == GPS
           updateTimeoutTime = millis() + GPS_TIMEOUT_MINUTES*60000U;
           VF("MSG: Site, start GPS check task (rate 5000ms priority 7)... ");
-          if (tasks.add(5000, 0, true, 7, gpsCheck, "gpsChk")) { VLF("success"); } else { VLF("FAILED!"); }
+          if (tasks.add(5000, 0, true, 7, gpsCheck, "gpsChk")) { VLF("success"); } else {
+            VLF("FAILED!");
+            tls->stop();
+            initError.tls = true;
+          }
         #endif
         #if TIME_LOCATION_SOURCE == NTP
           updateTimeoutTime = millis() + NTP_TIMEOUT_SECONDS*1000U;
@@ -263,8 +270,10 @@ JulianDate Site::getDateTime() {
 
 // sets the UT1 Julian date/time and updates sidereal time
 void Site::setDateTime(JulianDate julianDate) {
-  ut1 = julianDate;
   setSiderealTime(julianDate);
+  ut1 = julianDate;
+  // A large correction may have waited for a goto to stop; retain that elapsed time.
+  ut1.hour = fracHOUR;
 
   if (writeTime) nv().kv().put("DATE_TIME", ut1);
   
@@ -315,6 +324,44 @@ double Site::getTime() {
 // sets the time in sidereal hours
 void Site::setLAST(JulianDate julianDate, double time) {
   long fs = lround(hoursToFs(time));
+
+  #if GOTO_FEATURE == ON
+    if (goTo.state == GS_GOTO) {
+      noInterrupts();
+      unsigned long previousFs = fracLAST;
+      interrupts();
+
+      const double previousHour = fracHOUR + fsToHours((previousFs - fracSTART)/SIDEREAL_RATIO);
+      const double utcCorrection = (julianDate.day - ut1.day)*86400.0 + (julianDate.hour - previousHour)*3600.0;
+      const double clockShift = fsToHours((double)fs - (double)previousFs);
+      double siderealCorrection = clockShift;
+      while (siderealCorrection >= 12.0) siderealCorrection -= 24.0;
+      while (siderealCorrection < -12.0) siderealCorrection += 24.0;
+
+      // Allow half a clock tick for rounding at the inclusive limit.
+      const double limit = GOTO_TIME_CORRECTION_LIMIT + 0.5/FRACTIONAL_SEC;
+      if (fabs(utcCorrection) > limit || fabs(siderealCorrection)*3600.0/SIDEREAL_RATIO > limit) {
+        DLF("WRN: Site, clock correction exceeds goto tolerance; aborting goto before updating time");
+        // abort() freezes target updates immediately. The normal goto monitor stops both
+        // axes and completes park/home abort handling before the new clock is installed.
+        goTo.abort();
+        mount.tracking(false);
+        while (goTo.state != GS_NONE) tasks.yield();
+
+        noInterrupts();
+        unsigned long elapsedFs = fracLAST - previousFs;
+        interrupts();
+        julianDate.hour += fsToHours(elapsedFs/SIDEREAL_RATIO);
+        time += fsToHours(elapsedFs);
+        fs = lround(hoursToFs(rangeHours(time)));
+      } else {
+        // LAST is stored in 0..24 hours on reset, but a live goto uses an unwrapped
+        // RA reference. Remove only whole turns, leaving the permitted correction.
+        goTo.rebaseSiderealTime(hrsToRad(clockShift - siderealCorrection));
+      }
+    }
+  #endif
+
   fracHOUR = julianDate.hour;
   fracSTART = fs;
   noInterrupts();
